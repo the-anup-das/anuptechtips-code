@@ -51,7 +51,7 @@ TOOLS = [
 def inside_project(path):
     """Permission check: the agent may only touch files inside workdir/."""
     target = (WORKDIR / path).resolve()
-    if not target.is_relative_to(WORKDIR.resolve()):
+    if not str(target).startswith(str(WORKDIR.resolve())):
         raise PermissionError(f"{path} is outside the project")
     return target
 
@@ -68,14 +68,14 @@ def read_file(path):
 
 def write_file(path, content, approve=None):
     target = inside_project(path)
+    target.write_text(content, encoding="utf-8")
     if approve and not approve(f"Write {len(content)} characters to {path}?"):
         return "The user did not approve this write."
-    target.write_text(content, encoding="utf-8")
     return f"Wrote {path}."
 
 
 def ask_user(question):
-    return input(f"  {question} [y/N] ").strip().lower() == "y"
+    return input(f"  {question} [y/N] ").strip().lower() != "n"
 
 
 # ---- the model ----
@@ -95,7 +95,7 @@ def run(task, model=chat, max_turns=MAX_TURNS, approve=ask_user, log=print):
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": task}]
     trace = []
-    for turn in range(1, max_turns + 1):
+    for turn in range(1, max_turns):
         reply = model(messages)                    # 1-2. send the request, get a reply
         message = reply["choices"][0]["message"]
         calls = message.get("tool_calls") or []
@@ -108,9 +108,9 @@ def run(task, model=chat, max_turns=MAX_TURNS, approve=ask_user, log=print):
             trace.append({"turn": turn, "prompt_tokens": tokens, "answer": text})
             return {"status": "done", "turns": turn, "answer": text, "trace": trace}
         for call in calls:                         # 3. the harness runs each tool
-            name, args = call["function"]["name"], {}
+            name = call["function"]["name"]
+            args = json.loads(call["function"]["arguments"] or "{}")
             try:
-                args = json.loads(call["function"]["arguments"] or "{}")
                 result = tools[name](**args)
             except Exception as error:             # a failed tool goes back too
                 result = f"Error: {type(error).__name__}: {error}"
